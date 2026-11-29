@@ -1,0 +1,191 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hand Tracker AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080a12;color:white;font-family:Arial;overflow:hidden}
+video,canvas{position:absolute;width:100%;height:100%;object-fit:cover}
+canvas{pointer-events:none}
+.ui{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:35px 15px;pointer-events:none}
+.glass{background:#ffffff20;backdrop-filter:blur(22px);border:1px solid #ffffff40;border-radius:25px;padding:15px 22px;box-shadow:0 5px 30px #0005}
+button{background:white;color:#111;border:0;padding:14px 28px;border-radius:30px;font-weight:bold;pointer-events:auto}
+#result{font-size:23px;font-weight:bold;text-align:center}
+#emoji{font-size:75px}
+#start{position:absolute;inset:0;background:#080a12;display:grid;place-content:center;text-align:center;z-index:5;gap:20px;padding:25px}
+small{color:#aaa}
+</style>
+</head>
+<body>
+
+<video id="video" autoplay playsinline></video>
+<canvas id="canvas"></canvas>
+
+<div class="ui">
+ <div class="glass">✦ HAND TRACKER AI</div>
+ <div class="glass" style="text-align:center">
+  <div id="emoji">👋</div>
+  <div id="result">Menunggu tangan...</div>
+  <small id="detail">AI Hand Detection</small>
+ </div>
+ <div class="glass">GERAKKAN JARIMU ✨</div>
+</div>
+
+<div id="start">
+ <h1>🖐️ Hand Tracker</h1>
+ <p>AI Finger Tracking & Emoji Detection</p>
+ <button id="go">MULAI TRACKING</button>
+ <small>Izinkan akses kamera untuk memulai</small>
+</div>
+
+<script type="module">
+import {
+ GestureRecognizer,
+ FilesetResolver
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const video=document.getElementById("video");
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const emoji=document.getElementById("emoji");
+const result=document.getElementById("result");
+const detail=document.getElementById("detail");
+
+let recognizer,stream,lastTime=-1;
+
+const emojis={
+ Pointing_Up:["☝️","Menunjuk"],
+ Victory:["✌️","Peace"],
+ Thumb_Up:["👍","Like"],
+ Thumb_Down:["👎","Dislike"],
+ Open_Palm:["✋","Telapak terbuka"],
+ Closed_Fist:["✊","Mengepal"],
+ ILoveYou:["🤟","I Love You"]
+};
+
+const connections=[
+ [0,1],[1,2],[2,3],[3,4],
+ [0,5],[5,6],[6,7],[7,8],
+ [5,9],[9,10],[10,11],[11,12],
+ [9,13],[13,14],[14,15],[15,16],
+ [13,17],[17,18],[18,19],[19,20],
+ [0,17]
+];
+
+async function start(){
+ try{
+  document.getElementById("go").textContent="MEMUAT AI...";
+  const vision=await FilesetResolver.forVisionTasks(
+   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+
+  recognizer=await GestureRecognizer.createFromOptions(vision,{
+   baseOptions:{
+    modelAssetPath:
+    "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+    delegate:"GPU"
+   },
+   runningMode:"VIDEO",
+   numHands:2
+  });
+
+  stream=await navigator.mediaDevices.getUserMedia({
+   audio:false,
+   video:{facingMode:"user"}
+  });
+
+  video.srcObject=stream;
+  await video.play();
+
+  document.getElementById("start").style.display="none";
+  canvas.width=video.videoWidth;
+  canvas.height=video.videoHeight;
+
+  requestAnimationFrame(loop);
+
+ }catch(e){
+  document.getElementById("go").textContent="COBA LAGI";
+  alert("Gagal memulai kamera atau AI. Periksa internet dan izin kamera.");
+  console.error(e);
+ }
+}
+
+function loop(){
+ if(!recognizer || video.readyState<2){
+  requestAnimationFrame(loop);return;
+ }
+
+ if(canvas.width!==video.videoWidth){
+  canvas.width=video.videoWidth;
+  canvas.height=video.videoHeight;
+ }
+
+ const now=performance.now();
+
+ if(now!==lastTime){
+  lastTime=now;
+  const output=recognizer.recognizeForVideo(video,now);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if(output.landmarks.length){
+   let detected=[];
+
+   output.landmarks.forEach((hand,i)=>{
+    // Gambar titik dan garis jari
+    ctx.strokeStyle="#78eaff";
+    ctx.lineWidth=5;
+    connections.forEach(([a,b])=>{
+     ctx.beginPath();
+     ctx.moveTo(hand[a].x*canvas.width,hand[a].y*canvas.height);
+     ctx.lineTo(hand[b].x*canvas.width,hand[b].y*canvas.height);
+     ctx.stroke();
+    });
+
+    hand.forEach(p=>{
+     ctx.beginPath();
+     ctx.arc(p.x*canvas.width,p.y*canvas.height,5,0,Math.PI*2);
+     ctx.fillStyle="#ffffff";
+     ctx.fill();
+    });
+
+    const gesture=output.gestures[i]?.[0]?.categoryName||"Unknown";
+    const data=emojis[gesture];
+    const label=data?data[0]:"🖐️";
+    const name=data?data[1]:"Tangan terdeteksi";
+
+    detected.push(name);
+
+    // Emoji mengikuti telapak tangan
+    const x=hand[0].x*canvas.width;
+    const y=hand[0].y*canvas.height;
+
+    ctx.font="65px Arial";
+    ctx.textAlign="center";
+    ctx.fillText(label,x,y+85);
+   });
+
+   const first=output.gestures[0]?.[0]?.categoryName;
+   const data=emojis[first];
+
+   emoji.textContent=data?data[0]:"🖐️";
+   result.textContent=detected.join(" + ");
+   detail.textContent=output.landmarks.length+" tangan terdeteksi";
+
+  }else{
+   emoji.textContent="👋";
+   result.textContent="Tangan belum terdeteksi";
+   detail.textContent="Arahkan tangan ke kamera";
+  }
+ }
+
+ requestAnimationFrame(loop);
+}
+
+document.getElementById("go").onclick=start;
+</script>
+</body>
+  </html>
+  
